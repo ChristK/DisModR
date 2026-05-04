@@ -1,0 +1,23 @@
+## Asthma, Victoria 1996. Source: Barendregt et al. 2003, Table 1.
+## Rates expressed per 1000 population (the paper's units).
+## age_lower = left edge of the age interval.
+## age_upper = right edge (exclusive); 999 codes "75+" open-ended.
+age_lower,age_upper,sex,prevalence_per1000,remission_per1000,mortality_per1000
+0,5,male,66.00,46.00,0.00
+5,15,male,132.00,79.00,0.01
+15,25,male,63.00,75.00,0.01
+25,35,male,46.00,27.50,0.00
+35,45,male,46.00,12.00,0.01
+45,55,male,48.00,14.00,0.01
+55,65,male,46.00,29.50,0.06
+65,75,male,38.00,35.00,0.14
+75,999,male,30.00,30.77,0.51
+0,5,female,45.00,46.00,0.00
+5,15,female,94.40,79.00,0.00
+15,25,female,62.50,75.00,0.01
+25,35,female,59.90,27.50,0.00
+35,45,female,67.70,12.00,0.01
+45,55,female,78.80,14.00,0.03
+55,65,female,79.70,29.50,0.04
+65,75,female,70.90,35.00,0.12
+75,999,female,63.60,30.77,0.44

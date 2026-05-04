@@ -1,0 +1,183 @@
+---
+title: "Introduction to DisModR"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Introduction to DisModR}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>",
+                     fig.width = 7, fig.height = 5)
+```
+
+# What DisModR does
+
+`DisModR` is an R re-implementation of the three-state generic disease
+model described by **Barendregt, van Oortmarssen, Vos and Murray (2003,
+*Population Health Metrics*)**, which underpinned the WHO tool *DisMod II*
+used in the Global Burden of Disease 2000 study. The model uses the
+fact that incidence, remission, case fatality, prevalence and mortality
+are not independent: they are linked by a system of linear ordinary
+differential equations describing flow between the susceptible (S),
+diseased (C), and dead (D) compartments. Once any three of these
+quantities are pinned down by data, the others can be recovered.
+
+## Two-step calculation, faithful to the paper
+
+Following Barendregt et al. (2003, page 2), the package computes results
+in two steps:
+
+1. **Disease dynamics with m = 0.** Within each age interval the rates
+   *i*, *r*, *f* are held constant and the linear system
+
+   $$\frac{dS}{da} = -i\,S + r\,C, \qquad
+     \frac{dC}{da} =  i\,S - (r + f)\,C$$
+
+   is solved analytically (paper Eqs. 1–6) using a closed-form 2 × 2
+   matrix exponential. Because background mortality *m* affects S and C
+   identically it cancels out of every output that is a ratio (prevalence,
+   relative risks, prevalence-derived hazards). Setting *m* = 0 here is
+   therefore exact for those outputs and matches the paper's idiom.
+
+2. **Duration with m re-introduced.** From the user-supplied total or
+   all-cause mortality the package back-derives *m_other = m_all − p f*
+   and runs the per-future-year recursion of Eqs. 10–14 to compute
+   age-specific expected disease duration (used downstream for YLDs in
+   burden-of-disease calculations).
+
+## Forward solve
+
+```{r forward}
+library(DisModR)
+
+inp <- example_ihd()
+fit <- solve_dismod(inp)
+print(fit)
+summary(fit)
+plot(fit)
+```
+
+## Reproducing the asthma example (paper Table 1)
+
+The package ships the paper's Victoria 1996 asthma input data exactly,
+with one-line conversions from per-1000 to per-person-year:
+
+```{r asthma_inputs}
+as_male <- example_asthma("male")
+as_male$observed
+```
+
+The paper's solver back-calculates *i* and *f* from observed
+(*p*, *r*, *b*) using a downhill simplex (Nelder–Mead) per age group:
+
+```{r asthma_simplex}
+fit_simplex <- solve_dismod_simplex(
+  age = as_male$inputs$age,
+  observed = list(
+    prevalence        = as_male$observed$prevalence,
+    r                 = as_male$observed$remission,
+    disease_mortality = as_male$observed$mortality
+  )
+)
+as.data.frame(fit_simplex)[, c("age", "incidence_hazard",
+                              "remission_hazard", "excess_mortality",
+                              "prevalence", "loss_at_optimum")]
+```
+
+### Comparison with paper Table 2
+
+The paper notes that "the output prevalence, remission and mortality are
+not identical to their input values in table 1: the observed input
+variables are not necessarily internally consistent, while the calculated
+output always is. The calculation also smoothes the age pattern of the
+variables."
+
+**`DisModR` does the inverse fitting but does not yet apply the paper's
+spline smoothing.** Consequently our fitted prevalence, remission and
+disease-specific mortality match the *observed* input columns very
+closely (loss ≈ 0 per age group) rather than tracking the published
+smoothed outputs in Table 2. The fitted incidence and case-fatality
+patterns do agree in shape and order of magnitude with the paper, and
+where the paper's outputs are close to their inputs (e.g. remission is
+weighted heavily) they also match numerically.
+
+If you supply pre-smoothed inputs, `DisModR` will produce smoothed
+outputs. A future version may add an integrated smoothing step.
+
+## Inverse solve (single unknown rate)
+
+When you know two of *i*, *r*, *f* exactly and have observed prevalence,
+the simpler `solve_dismod_inverse()` uses bisection to recover the third
+rate to machine precision:
+
+```{r inverse}
+inp <- example_ihd()
+fit <- solve_dismod(inp)
+rec <- solve_dismod_inverse(
+  age        = fit$age_table$age,
+  prevalence = fit$age_table$prevalence,
+  r          = inp$r,
+  f          = inp$f,
+  m          = inp$m
+)
+max(abs(rec$age_table$incidence_hazard - inp$i), na.rm = TRUE)
+```
+
+## Uncertainty
+
+`dismod_uncertainty()` Monte-Carlo-propagates input uncertainty through
+the forward solve and returns per-age quantile bands on every output.
+The paper recommends **binomial** for prevalence and **Poisson** for
+remission and mortality; the default lognormal is a generic
+non-negativity-preserving alternative when only standard errors are
+available.
+
+## Graphical interface
+
+`run_dismod_app()` opens a Shiny application with the original DisMod II
+workflow: editable input grid, solve-mode dropdown (forward + three
+inverse problems), CSV import/export, on-screen plots, and an optional
+uncertainty band toggle.
+
+## Modelling assumptions at a glance
+
+`DisModR` inherits a set of structural assumptions from DisMod II that
+are easy to overlook in code. Before reading too much into a result,
+check that your disease and data are compatible with the following:
+
+- **One disease, one prevalent state.** No severity gradient, no
+  comorbidity, no second prevalent compartment. Multi-stage diseases
+  must be modelled as a sequence of separate diseases.
+- **Recovery returns to fully susceptible.** No acquired immunity, no
+  memory of prior episodes. Recurrence is treated as fresh incidence.
+- **Background mortality is independent of disease status.** Mortality
+  from "all other causes" is taken to be the same hazard for healthy
+  and diseased people. This is the load-bearing assumption that lets
+  the package set m = 0 in the disease dynamics; any indirect mortality
+  the disease elevates flows into the modelled excess mortality `f`.
+- **`f` means *all* excess mortality**, not just deaths coded to the
+  disease in vital statistics.
+- **Steady state in the cross-section** unless you use
+  `solve_dismod_dynamic()`, which substitutes its own (also restrictive)
+  assumption: a single multiplicative time trend per rate, applied
+  uniformly across age, stationary arbitrarily far back.
+- **Piecewise-constant hazards within each age interval.** The
+  closed-form propagator is exact under that assumption; coarser age
+  bands lose curvature between knots.
+- **Identifiability requires non-trivial signal.** `f` and `r` are
+  unidentifiable where prevalence is essentially zero; `i` is
+  unidentifiable where the susceptible compartment is essentially zero.
+
+A full discussion -- including the assumptions specific to each inverse
+solver, the smoothing methods, and the Monte-Carlo uncertainty wrapper
+-- is in `vignette("DisModR-assumptions")`. Empirical performance under
+those assumptions is in `vignette("DisModR-validation")`.
+
+## References
+
+Barendregt JJ, van Oortmarssen GJ, Vos T, Murray CJL.
+*A generic model for the assessment of disease epidemiology: the
+computational basis of DisMod II.* Population Health Metrics 2003;1(1):4.
+[doi:10.1186/1478-7954-1-4](https://doi.org/10.1186/1478-7954-1-4)

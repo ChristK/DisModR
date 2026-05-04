@@ -1,0 +1,327 @@
+---
+title: "Modelling assumptions in DisModR"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Modelling assumptions in DisModR}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>",
+                      message = FALSE, warning = FALSE,
+                      eval = FALSE)
+```
+
+# Why this vignette exists
+
+`DisModR` is small enough that you can read every line of the
+implementation, but the *assumptions* it inherits from DisMod II and
+imposes via its inverse solvers are not obvious from the code. This
+vignette catalogues them, grouped by where they bite, with a note on
+when each is plausibly violated and what the practical consequence is.
+
+The companion vignette `vignette("DisModR-validation")` shows the
+empirical performance of the solvers under their assumptions. This one
+is about the assumptions themselves.
+
+The assumptions come from three sources:
+
+1. The conceptual disease model that DisMod II inherits from
+   Barendregt et al. 2003.
+2. The analytical machinery the package uses to make that model
+   tractable.
+3. The choices each inverse solver makes when fitting it to data.
+
+# 1. The disease model itself
+
+## One disease, one prevalent state
+
+The three compartments are healthy (S), diseased (C), and
+dead-from-disease (D). There is no severity gradient, no comorbidity,
+no second prevalent state. A two-stage condition (e.g.\ mild → severe →
+recovery / death) cannot be represented; you would model each stage as
+a separate disease and link the outputs.
+
+*When this fails:* progressive diseases with clinically distinct stages
+(chronic kidney disease 1–5, cancer staging, pre- vs.\ post-stroke
+disability), and conditions where the disease state itself shapes the
+incidence of secondary problems.
+
+## Recovery returns to fully susceptible
+
+People who remit re-enter the same pool as never-cases. There is no
+*acquired immunity* and no memory of prior episodes. Recurrence is
+treated as fresh incidence at the same age-specific hazard.
+
+*When this fails:* communicable diseases conferring lasting immunity
+(measles, varicella), chronic conditions where remission is partial
+(asthma in childhood with later flare-ups), and any condition where a
+prior episode raises future risk (deep vein thrombosis, depression).
+The paper flags this in the Discussion.
+
+## Background mortality is independent of disease status
+
+This is the *load-bearing* assumption that lets the package set
+\eqn{m = 0} in the disease dynamics. Mortality from "all other causes"
+is taken to be the same hazard for healthy and diseased people, so it
+affects S and C identically and cancels out of every prevalence ratio.
+
+*When this fails:* this is the most commonly violated assumption in
+practice. Diabetics die more often of cardiovascular disease, smokers
+of pneumonia, dementia patients of falls. Any indirect mortality risk
+that the disease elevates flows into the modelled \eqn{f} (the
+disease-specific excess mortality), which therefore captures *total*
+excess risk, not just deaths coded to the disease in vital statistics.
+
+## "Disease-specific mortality" means *all* excess mortality
+
+What the paper and this package call \eqn{f} is the total excess hazard
+attributable to having the disease, not the underlying-cause-of-death
+code reported by national statistics. This is a *definitional*
+assumption, but easy to forget when bringing data in: vital-statistics
+case fatality is usually narrower than the modelled \eqn{f}.
+
+## No migration, no cohort effects beyond trends
+
+The cross-section is interpreted either as a closed cohort (steady-state
+mode) or as cohorts exposed to a common calendar-time trend (dynamic
+mode). Selective in-migration of healthier or sicker people,
+generation-specific risk-factor exposures, and compositional change in
+the population over time are not represented.
+
+# 2. The mathematical formulation
+
+## Piecewise-constant hazards within each age interval
+
+The closed-form 2 × 2 matrix-exponential propagator
+(`propagate_interval()`) is *exact* given constant \eqn{i, r, f, m}
+over an interval of width \eqn{h}. If the truth varies within the
+interval, the analytical solution becomes an approximation whose error
+grows with \eqn{h \times} the gradient of the rates.
+
+*Practical consequence:* 5- and 10-year input bands are coarser than
+1-year bands; curvature is lost between knots. Dynamic mode steps
+internally in 1-year increments to mitigate this.
+
+## Steady state in the cross-section
+
+Equations 1–3 of Barendregt et al.\ describe a life-table cohort.
+Reading the cross-section *as* a cohort presupposes that age-specific
+hazards have not changed materially over the lifetime of the oldest
+person in the table. Dynamic mode (`solve_dismod_dynamic()`) relaxes
+this — but only by introducing a separate set of restrictive
+assumptions about how rates have changed.
+
+## Cohort starts healthy at age 0
+
+The default boundary condition is \eqn{S(0) = N},
+\eqn{C(0) = 0}. Congenital prevalence is modelled by setting `p_init`,
+but this is a single scalar: a non-trivial age-zero prevalence
+distribution cannot be supplied directly.
+
+## Eigenvalues are real and non-positive
+
+The discriminant
+\eqn{(i + r + f)^2 - 4 i f}
+is always \eqn{\ge 0} by AM–GM, so the system never oscillates. With
+\eqn{m > 0} both eigenvalues are strictly negative, so all transient
+solutions decay. The package falls back to a fourth-order Taylor
+expansion when eigenvalues coincide (a measure-zero set in parameter
+space), preserving accuracy at machine precision.
+
+# 3. The two-step calculation idiom
+
+## Setting m = 0 in the dynamics is exact for ratios
+
+This is exact for prevalence and any ratio of compartments because
+\eqn{m} affects S and C identically. Absolute counts are *not* exact —
+the `S`, `C`, `D` columns of a `dismod_fit` are counts in a hypothetical
+no-other-cause-of-death cohort, scaled to the supplied population.
+Real-world cohort survival is layered in only for the duration
+calculation, which uses Equations 10–14 with \eqn{m} restored.
+
+## Duration assumes piecewise-exponential disease residence
+
+Within each year of age, disease survival in the diseased compartment
+is exponentially distributed (constant hazard within the interval).
+Across ages, the full survival function is piecewise exponential.
+Incidence within each interval is uniformly distributed over the year
+(Eq.\ 11 derivation; equivalent to exponential at hazard \eqn{i_a}).
+
+The paper notes that even when individual durations are lognormal, the
+population-level expected disease-years \eqn{X_a} are recovered well by
+this approximation. *Inference about specific patients does not follow
+from this aggregate.*
+
+# 4. Inverse-solver-specific assumptions
+
+## Bisection (`solve_dismod_inverse`)
+
+- Predicted prevalence is **monotone** in the unknown rate over the
+  bracket \eqn{[0, \mathrm{upper}]}. This holds for \eqn{i} (more
+  incidence → more prevalence), \eqn{r} (more remission → less), and
+  \eqn{f} (more case fatality → less) when the other two are fixed.
+- The bracket contains the truth. With `upper = 10` per person-year by
+  default this is permissive but finite — extremely high hazards can
+  exceed it.
+- **Identifiability requires non-trivial signal.** \eqn{f} and \eqn{r}
+  are unidentifiable where \eqn{C \approx 0}; \eqn{i} is unidentifiable
+  where \eqn{S \approx 0}. The solver returns 0 with a quiet
+  pass-through in those cells; the user should mask out these ages
+  before drawing inference.
+
+## Sequential simplex (`solve_dismod_simplex`)
+
+- Each age can be optimised independently given the cohort state at
+  the start of that age. This is the original DisMod II default. It
+  cannot trade an age-\eqn{k} fit for an age-(\eqn{k+1}) fit.
+- The Nelder–Mead optimum is taken to be the global one, conditional
+  on the warm-start from a sensible initial value. There is no
+  guarantee.
+- The user-supplied weights reflect the analyst's confidence ordering
+  of the inputs; the loss is sum-of-squared-relative-errors so equally
+  weighted inputs are *not* equally informative if their scales
+  differ.
+
+## Joint with smoothness (`solve_dismod_joint`)
+
+- *Log* hazards vary smoothly across age, and second differences are
+  the right thing to penalise. A truly bimodal incidence curve (e.g.\
+  asthma — childhood-onset and adult-onset peaks) violates this and is
+  shrunk toward something flatter.
+- The optimum found by L-BFGS-B with finite-difference gradients on a
+  \eqn{3 n_{age}}-dimensional non-convex surface is a sensible local
+  minimum. Warm-starting from the sequential simplex helps but does
+  not guarantee global optimality.
+- The data-fit-vs-smoothness ratio is calibrated by the heuristic
+  \eqn{\lambda \times n_{residuals}}. In practice the analyst should
+  sweep \eqn{\lambda}.
+
+# 5. Smoothing and curve-fitting (`dismod_smooth`)
+
+Each method carries its own shape prior:
+
+| Method            | Implicit assumption |
+|-------------------|---------------------|
+| `spline`          | Smooth (penalised second derivative); no parametric form |
+| `cubic_spline`    | Passes through every point; no smoothing |
+| `linear`          | Linear interpolation between knots |
+| `polynomial`      | Single global polynomial of order 1–9; tail behaviour driven by leading term |
+| `loess`           | Local polynomial; robust to a few outliers |
+| `sigmoid`         | Monotone S-shape from baseline `d` to plateau `L` |
+| `exponential`     | Monotone rise to asymptote, zero before `a₀` |
+| `moving_average`  | Local mean over a fixed window — DisMod II's only smoother |
+| `monotone`        | Non-decreasing trajectory (isotonic regression + spline) |
+
+The `link` argument enforces domain constraints by assumption:
+\code{log} assumes \eqn{y > 0}, \code{logit} assumes
+\eqn{y \in (0, 1)}. With \code{link = "identity"} fitted values can go
+negative; this is by design so the user can diagnose.
+
+# 6. Monte-Carlo uncertainty (`dismod_uncertainty`)
+
+## Independence of inputs
+
+The default sampler draws each input rate independently of the others.
+Real correlations (e.g.\ between case fatality and reported mortality
+estimated from the same registry) are not propagated. With positively
+correlated inputs the reported intervals are too narrow.
+
+## Default sampling distribution
+
+Lognormal moment-matched to the supplied (mean, SD), chosen because it
+preserves non-negativity. The paper recommends binomial for prevalence
+and Poisson for remission and mortality; the user can pass a custom
+\code{sample\_fun} to use those.
+
+## Only input uncertainty is captured
+
+Model misspecification, the steady-state assumption, the choice of
+\eqn{m} vs \eqn{m_{all}}, the smoothness prior — none of these
+contribute to the reported intervals. An apparent 95% UI of
+[12.0, 14.0] / 1000 conditioned on the disease model being correct can
+hide order-of-magnitude uncertainty about the disease model itself.
+
+# 7. Dynamic mode (time trends)
+
+## Trends are not age-specific
+
+A single multiplier per rate applies to all ages at a given calendar
+year — this matches DisMod II's convention but means you cannot model
+"incidence has been falling among the over-65s but stable in
+working-age adults" in one call. (You could approximate by running the
+solver twice with different trend functions over different age
+sub-grids.)
+
+## Stationarity of the trend definition
+
+Whatever trend function you supply is assumed to apply arbitrarily far
+back. With a 95-year-old in the cross-section the trend is being
+evaluated 95 years before reference — few modern epi data series
+support a confident trend that long.
+
+## No cohort effects beyond the trend
+
+All birth-cohort variation is taken to be captured by the
+multiplicative trend at the calendar years they lived through. Genuine
+cohort effects (e.g.\ tobacco-exposure cohorts in lung cancer)
+require a more general model.
+
+# 8. Practical / data assumptions
+
+- The age grid is **strictly increasing** and starts at age 0.
+- All hazards are **non-negative**; the package validates this and
+  refuses negative inputs.
+- The terminal age has no following interval, so its inferred rates
+  have no operational role; the package carries them forward only for
+  display.
+- Populations are **large enough that deterministic dynamics** are a
+  sensible approximation. The package has no stochastic-population
+  mode; for very small populations or very rare diseases the variance
+  of the *number of* incident cases is not captured by
+  `dismod_uncertainty()`.
+- The `m_all` input is interpreted as the **total all-cause** mortality
+  hazard of the *population*, equal to \eqn{m + p f} where \eqn{p} is
+  prevalence. If you supply life-table mortality that already excludes
+  the disease, set `m` directly instead.
+
+# A field manual: which assumptions matter for which question
+
+If you want to know whether a specific result is trustworthy, the
+questions to ask, in order, are usually:
+
+1. **Is the disease really one prevalent state with no acquired
+   immunity?** If not, the model is wrong before any numerics happen.
+2. **Are calendar-time trends actually negligible?** If not, dynamic
+   mode is required and its own assumptions kick in.
+3. **Are 5- or 10-year age bands too coarse for the curvature in the
+   truth?** The matrix-exponential is still exact within each band but
+   interpolating between bands is on you.
+4. **Is the disease prevalent enough at the ages of interest for
+   \eqn{f} and \eqn{r} to be identifiable?** The synthetic-validation
+   tests in the suite mask out unidentifiable ages explicitly; real
+   analyses should do the same.
+5. **Is \eqn{m} really independent of disease status?** If diabetics
+   die more from kidney failure, that risk flows into \eqn{f} whether
+   you want it to or not.
+
+If the answer to any of those is "no, but..." then the choice of
+solver or the value of \eqn{\lambda} is unlikely to be your binding
+constraint, and the right next step is to revisit the model rather
+than the numerics.
+
+# References
+
+Barendregt JJ, van Oortmarssen GJ, Vos T, Murray CJL.
+*A generic model for the assessment of disease epidemiology: the
+computational basis of DisMod II.* Population Health Metrics
+2003;1(1):4. [doi:10.1186/1478-7954-1-4](https://doi.org/10.1186/1478-7954-1-4)
+
+WHO DisMod II help file (`DisModII.chm`), 2001.
+
+DisMod II release notes v1.01 (`dismod2_notes.doc`), 2001.
+
+Kruijshaar ME, Barendregt JJ, Hoeymans N. *The use of models in the
+estimation of disease epidemiology.* Bull World Health Organ
+2002;80:622–628.

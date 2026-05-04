@@ -1,0 +1,24 @@
+# R package generated artefacts
+.Rproj.user/
+.Rhistory
+.RData
+.Ruserdata
+*.Rcheck/
+*.tar.gz
+.DS_Store
+.Rapp.history
+
+# vignette build outputs (regenerated)
+inst/doc/
+doc/
+Meta/
+
+# editor
+*~
+*.swp
+*.swo
+.vscode/
+
+# helper logs and extracted help (large, regenerable)
+inst/verify/dismod_help_html/
+inst/verify/*.txt

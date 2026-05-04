@@ -1,0 +1,43 @@
+Package: DisModR
+Type: Package
+Title: A Modern R Implementation of the DisMod II Generic Disease Model
+Version: 0.1.0
+Date: 2026-05-04
+Authors@R: c(
+    person("Chris", "Christodoulou", email = "christodoulosk@gmail.com",
+           role = c("aut", "cre")),
+    person("Jan J.", "Barendregt", role = "ctb",
+           comment = "original DisMod II author (deceased); see Barendregt et al. 2003"))
+Description: A re-implementation in R of the three-state susceptible-diseased-dead
+    disease model used by the DisMod II tool (Barendregt et al., 2003,
+    doi:10.1186/1478-7954-1-4). The package solves the system of linear
+    differential equations linking incidence, remission, case fatality,
+    prevalence, and all-cause mortality across the life course, exploiting the
+    closed-form analytical solution within each age interval. It provides
+    forward simulation, root-finding inverse solutions for the classic
+    "three out of seven" estimation problem, and Monte-Carlo propagation of
+    input uncertainty. A companion Shiny application reproduces the
+    workflow of the original DisMod II graphical interface.
+License: GPL-3
+Encoding: UTF-8
+LazyData: true
+RoxygenNote: 7.3.3
+Depends:
+    R (>= 4.1.0)
+Imports:
+    data.table,
+    graphics,
+    stats,
+    utils
+Suggests:
+    tinytest (>= 1.4.1),
+    knitr,
+    rmarkdown,
+    shiny,
+    bslib,
+    DT,
+    plotly,
+    future.apply
+VignetteBuilder: knitr
+URL: https://github.com/ChristK/DisModR
+BugReports: https://github.com/ChristK/DisModR/issues
