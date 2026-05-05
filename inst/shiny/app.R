@@ -71,6 +71,31 @@ smooth_methods <- c(
   "Monotone (isotonic + spline)"      = "monotone"
 )
 
+## Per-column metadata used by the pre-smoothing UI and the
+## smoothed_data() reactive. Links match the natural domain of each
+## quantity: logit for prevalence (in [0,1]), log for hazards.
+smoothable_cols <- c("incidence", "remission", "excess_mortality",
+                     "background_mortality", "observed_prevalence",
+                     "observed_disease_mort")
+
+column_labels <- c(
+  incidence              = "Incidence (i)",
+  remission              = "Remission (r)",
+  excess_mortality       = "Excess mortality (f)",
+  background_mortality   = "Background mortality (m)",
+  observed_prevalence    = "Observed prevalence",
+  observed_disease_mort  = "Observed disease mortality"
+)
+
+column_links <- c(
+  incidence              = "log",
+  remission              = "log",
+  excess_mortality       = "log",
+  background_mortality   = "log",
+  observed_prevalence    = "logit",
+  observed_disease_mort  = "log"
+)
+
 ## ----- UI -------------------------------------------------------------------
 
 ui <- page_sidebar(
@@ -89,10 +114,22 @@ ui <- page_sidebar(
 
     ## ---- input pre-smoothing (DisMod II "Adjust input") ----
     h5("Pre-smooth observed inputs"),
-    selectInput("smooth_method", "Method (applied to all observed columns)",
-                choices = smooth_methods, selected = "none"),
     helpText("Replicates DisMod II's 'Adjust input -> Smooth / Fit / Interpolate'",
-             " stage. Applied before the solver runs."),
+             " stage. Choose a method per column; '(none)' leaves it",
+             " untouched. Inspect the result on the 'Smoothing preview'",
+             " tab before pressing Solve."),
+    selectInput("smooth_incidence",            "Incidence (i)",
+                choices = smooth_methods, selected = "none"),
+    selectInput("smooth_remission",            "Remission (r)",
+                choices = smooth_methods, selected = "none"),
+    selectInput("smooth_excess_mortality",     "Excess mortality (f)",
+                choices = smooth_methods, selected = "none"),
+    selectInput("smooth_background_mortality", "Background mortality (m)",
+                choices = smooth_methods, selected = "none"),
+    selectInput("smooth_observed_prevalence",  "Observed prevalence",
+                choices = smooth_methods, selected = "none"),
+    selectInput("smooth_observed_disease_mort","Observed disease mortality",
+                choices = smooth_methods, selected = "none"),
     hr(),
 
     ## ---- joint-solver smoothness ----
@@ -161,6 +198,22 @@ ui <- page_sidebar(
       DTOutput("input_table")
     ),
     nav_panel(
+      "Smoothing preview",
+      h5("Raw inputs (red) versus smoothed inputs (blue)."),
+      helpText("Pick a method for each column in the sidebar, then choose",
+               " which column to inspect here. The smoothed values shown",
+               " are exactly what the solver will see when you press",
+               " Solve."),
+      selectInput("preview_col", "Column",
+                  choices = stats::setNames(names(column_labels),
+                                            unname(column_labels)),
+                  selected = "observed_prevalence"),
+      plotlyOutput("plot_smooth_preview", height = "480px"),
+      hr(),
+      h6("Smoothed inputs table (NA = no smoothing requested or no data)"),
+      DTOutput("smoothed_table")
+    ),
+    nav_panel(
       "Plot",
       plotlyOutput("plot_main", height = "520px"),
       hr(),
@@ -192,10 +245,15 @@ ui <- page_sidebar(
         "trajectory. Higher lambda = smoother. Recommended for noisy ",
         "inputs where you want a smooth output even at the cost of ",
         "some fit accuracy."),
-      p(strong("Pre-smoothing"), " applies one of nine smoothers to the ",
-        "observed input columns (observed_prevalence, remission, ",
-        "observed_disease_mort) before the solver runs. Replicates ",
-        "DisMod II's 'Adjust input' tab. Default is no smoothing."),
+      p(strong("Pre-smoothing"), " lets you pick one of nine smoothers ",
+        "independently per input column (incidence, remission, excess ",
+        "mortality, background mortality, observed prevalence, observed ",
+        "disease mortality) before the solver runs. Replicates DisMod ",
+        "II's 'Adjust input' tab. Default is no smoothing for any ",
+        "column. Use the 'Smoothing preview' tab to inspect the raw vs ",
+        "smoothed curves before pressing Solve; the smoothed values are ",
+        "what the solver sees in every mode (forward, bisection, ",
+        "simplex, joint)."),
       p(strong("Time trends"), " (forward mode only). Annual percentage ",
         "change in each rate going forward in calendar time. A trend of ",
         "-2%/yr means the rate has been declining 2% per year, so 30 ",
@@ -215,6 +273,50 @@ server <- function(input, output, session) {
   data_rv <- reactiveVal(default_inputs())
   fit_rv  <- reactiveVal(NULL)
   unc_rv  <- reactiveVal(NULL)
+
+  ## --- per-column smoothing ------------------------------------------------
+  ## Reactive: which method is selected for each smoothable column.
+  smooth_methods_chosen <- reactive({
+    list(
+      incidence              = input$smooth_incidence,
+      remission              = input$smooth_remission,
+      excess_mortality       = input$smooth_excess_mortality,
+      background_mortality   = input$smooth_background_mortality,
+      observed_prevalence    = input$smooth_observed_prevalence,
+      observed_disease_mort  = input$smooth_observed_disease_mort
+    )
+  })
+
+  ## Reactive: smoothed copy of data_rv(). Columns whose method is
+  ## "(none)" or which have <3 non-NA points are passed through
+  ## untouched. Smoothing failures are reported once per column and
+  ## the raw column is preserved.
+  smoothed_data <- reactive({
+    d <- copy(data_rv())
+    meths <- smooth_methods_chosen()
+    age <- d$age
+    for (col in smoothable_cols) {
+      m <- meths[[col]]
+      if (is.null(m) || identical(m, "none")) next
+      yvec <- d[[col]]
+      if (sum(!is.na(yvec)) < 3L) next
+      sm <- tryCatch(
+        DisModR::dismod_smooth(age, yvec, method = m,
+                               link = column_links[[col]]),
+        error = function(e) {
+          showNotification(
+            sprintf("Smoothing '%s' for %s failed: %s",
+                    m, column_labels[[col]], conditionMessage(e)),
+            type = "warning", duration = 6)
+          NULL
+        })
+      if (!is.null(sm)) {
+        ## set() avoids a full copy and keeps the column numeric.
+        set(d, j = col, value = as.numeric(sm$fitted))
+      }
+    }
+    d
+  })
 
   ## --- table editing -------------------------------------------------------
   output$input_table <- renderDT({
@@ -285,9 +387,10 @@ server <- function(input, output, session) {
 
   ## --- solve ---------------------------------------------------------------
   observeEvent(input$solve, {
-    d <- data_rv()
-    smooth_arg <- if (isTRUE(input$smooth_method == "none"))
-                    NULL else input$smooth_method
+    ## Use the smoothed copy of the inputs across every solve mode so
+    ## the user-visible smoothing on the preview tab is exactly what
+    ## the solver sees.
+    d <- smoothed_data()
 
     ## Build trend list from sliders (dynamic mode if any non-zero).
     pct_to_mult <- function(p) 1 + p / 100
@@ -328,7 +431,7 @@ server <- function(input, output, session) {
           m = d$background_mortality),
         simplex = DisModR::solve_dismod_simplex(
           age = d$age, observed = build_observed(d),
-          smooth = smooth_arg),
+          smooth = NULL),
         joint = DisModR::solve_dismod_joint(
           age = d$age, observed = build_observed(d),
           smoothness = list(i = input$lam_i,
@@ -342,11 +445,6 @@ server <- function(input, output, session) {
       NULL
     })
     req(fit)
-
-    ## For simplex mode the smoothing is wired into the solver. For the
-    ## bisection / forward modes we still need to apply pre-smoothing if
-    ## requested. The simplest approach: warn that pre-smoothing in those
-    ## modes is not yet automatic.
     fit_rv(fit)
 
     ## --- uncertainty (forward only) ---
@@ -366,6 +464,61 @@ server <- function(input, output, session) {
       })
     } else unc_rv(NULL)
   }, ignoreInit = TRUE)
+
+  ## --- smoothing preview ---------------------------------------------------
+  output$plot_smooth_preview <- renderPlotly({
+    col <- input$preview_col
+    req(col)
+    d  <- data_rv()
+    ds <- smoothed_data()
+    raw <- d[[col]]
+    sm  <- ds[[col]]
+    age <- d$age
+    label <- column_labels[[col]]
+    method <- smooth_methods_chosen()[[col]] %||% "none"
+
+    p <- plot_ly() |>
+      add_trace(x = age, y = raw,
+                type = "scatter", mode = "markers",
+                marker = list(color = "#e74c3c", size = 8),
+                name = "raw",
+                hovertemplate = "age %{x}<br>raw: %{y:.5f}<extra></extra>")
+
+    if (!identical(method, "none") && any(!is.na(sm))) {
+      p <- p |>
+        add_trace(x = age, y = sm,
+                  type = "scatter", mode = "lines+markers",
+                  line   = list(color = "#2c3e50", width = 2),
+                  marker = list(color = "#2c3e50", size = 6),
+                  name   = paste0("smoothed (", method, ")"),
+                  hovertemplate = paste0("age %{x}<br>smoothed: ",
+                                         "%{y:.5f}<extra></extra>"))
+    }
+    p |> layout(
+      title = list(text = paste("Smoothing preview:", label), x = 0.05),
+      xaxis = list(title = "Age (years)"),
+      yaxis = list(title = label),
+      hovermode = "x unified",
+      legend = list(orientation = "h", x = 0, y = 1.08)
+    )
+  })
+
+  output$smoothed_table <- renderDT({
+    d  <- data_rv()
+    ds <- smoothed_data()
+    meths <- smooth_methods_chosen()
+    out <- data.table(age = d$age)
+    for (col in smoothable_cols) {
+      m <- meths[[col]]
+      if (is.null(m) || identical(m, "none")) {
+        out[, (col) := NA_real_]
+      } else {
+        out[, (col) := ds[[col]]]
+      }
+    }
+    datatable(round_df(as.data.frame(out), 6), rownames = FALSE,
+              options = list(pageLength = 25, dom = "tip"))
+  })
 
   ## --- plot ----------------------------------------------------------------
   output$plot_main <- renderPlotly({
