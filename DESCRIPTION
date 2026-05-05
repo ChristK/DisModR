@@ -10,7 +10,7 @@ Authors@R: c(
            comment = "original DisMod II author (deceased); see Barendregt et al. 2003"))
 Description: A re-implementation in R of the three-state susceptible-diseased-dead
     disease model used by the DisMod II tool (Barendregt et al., 2003,
-    doi:10.1186/1478-7954-1-4). The package solves the system of linear
+    <doi:10.1186/1478-7954-1-4>). The package solves the system of linear
     differential equations linking incidence, remission, case fatality,
     prevalence, and all-cause mortality across the life course, exploiting the
     closed-form analytical solution within each age interval. It provides
