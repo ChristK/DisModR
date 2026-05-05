@@ -1,5 +1,11 @@
 # DisModR
 
+<!-- badges: start -->
+[![R-CMD-check](https://github.com/ChristK/DisModR/actions/workflows/R-CMD-check.yaml/badge.svg)](https://github.com/ChristK/DisModR/actions/workflows/R-CMD-check.yaml)
+[![test-coverage](https://github.com/ChristK/DisModR/actions/workflows/test-coverage.yaml/badge.svg)](https://github.com/ChristK/DisModR/actions/workflows/test-coverage.yaml)
+[![Codecov test coverage](https://codecov.io/gh/ChristK/DisModR/branch/main/graph/badge.svg)](https://app.codecov.io/gh/ChristK/DisModR)
+<!-- badges: end -->
+
 A modern R re-implementation of the **DisMod II** generic disease model.
 
 DisMod II was a Microsoft Windows tool distributed by the World Health
