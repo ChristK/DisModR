@@ -77,3 +77,20 @@ jobs:
           name: check-logs-${{ matrix.config.os }}-${{ matrix.config.r }}
           path: check/DisModR.Rcheck/
           if-no-files-found: ignore
+
+      - name: Dump check logs to workflow output
+        if: failure()
+        shell: bash
+        run: |
+          echo "::group::00install.out"
+          find check -name 00install.out -exec cat {} \; 2>/dev/null || true
+          echo "::endgroup::"
+          echo "::group::00check.log"
+          find check -name 00check.log -exec cat {} \; 2>/dev/null || true
+          echo "::endgroup::"
+          echo "::group::tinytest.Rout (and .fail variants)"
+          find check -name 'tinytest.Rout*' -exec sh -c 'echo "=== $1 ==="; cat "$1"' _ {} \; 2>/dev/null || true
+          echo "::endgroup::"
+          echo "::group::vignette build logs"
+          find check -path '*/vign_test/*' -name '*.log' -exec sh -c 'echo "=== $1 ==="; cat "$1"' _ {} \; 2>/dev/null || true
+          echo "::endgroup::"
