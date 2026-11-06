@@ -102,9 +102,16 @@ DisModR/
   inst/
     extdata/example_ihd.csv
     shiny/app.R
-  tests/testthat/
-    test-equilibrium.R   analytical-vs-RK4 agreement
-    test-solve.R         forward + inverse round-trip
+    tinytest/                       unit tests (tinytest); installed with the package
+      test_equilibrium.R            analytical propagator vs RK4 / hand algebra
+      test_solve.R                  forward + inverse solvers on the IHD example
+      test_dynamic.R                dynamic-mode solver (time trends)
+      test_joint.R                  joint cross-age inverse solver
+      test_smooth.R                 input smoothing / interpolation / curve fits
+      test_paper_fidelity.R         fidelity to Barendregt et al. (2003)
+      test_synthetic_validation.R   round-trip recovery of known hazards
+  tests/
+    tinytest.R           runner for R CMD check
   vignettes/
     DisModR-introduction.Rmd
 ```
